@@ -1,0 +1,28 @@
+import pandas as pd
+
+# Load your corrected metadata and SNOMED mapping
+metadata_csv = r'D:\electrocardiogram_ology\ecg_metadata_corrected.csv'
+snomed_file = r'D:\electrocardiogram_ology\ConditionNames_SNOMED-CT.csv'
+output_csv = r'D:\electrocardiogram_ology\ecg_metadata_labeled.csv'
+
+df = pd.read_csv(metadata_csv)
+snomed_df = pd.read_csv(snomed_file)
+
+# Build SNOMED lookup dictionary
+snomed_lookup = dict(zip(snomed_df['Snomed_CT'].astype(str), snomed_df['Full Name']))
+
+# Function to map corrected diagnoses to names
+def map_diagnoses(diagnosis_codes):
+    if pd.isna(diagnosis_codes) or diagnosis_codes.strip() == '' or diagnosis_codes == 'Unknown':
+        return 'Unknown'
+    codes = [code.strip() for code in diagnosis_codes.split(',')]
+    names = [snomed_lookup.get(code, f'Unknown({code})') for code in codes]
+    return '; '.join(names)
+
+# Apply mapping
+df['Diagnosis Labels'] = df['Corrected Diagnoses'].apply(map_diagnoses)
+
+# Save labeled CSV
+df.to_csv(output_csv, index=False)
+
+print(f"\n✅ Diagnosis mapping complete! Labeled CSV saved to: {output_csv}")

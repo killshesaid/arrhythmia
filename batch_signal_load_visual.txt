@@ -1,0 +1,41 @@
+import os
+import pandas as pd
+import scipy.io
+import matplotlib.pyplot as plt
+
+# Load the labeled metadata
+metadata_csv = r'D:\electrocardiogram_ology\ecg_metadata_labeled.csv'
+df = pd.read_csv(metadata_csv)
+
+# Adjust how many records you want to plot
+records_to_plot = 10  # You can increase this
+
+for index, row in df.head(records_to_plot).iterrows():
+    record_name = row['Record Name']
+    diagnosis_label = row['Diagnosis Labels']
+    hea_path = row['Header File Path']
+    mat_path = hea_path.replace('.hea', '.mat')
+
+    if not os.path.exists(mat_path):
+        print(f"MAT file not found for {record_name}")
+        continue
+
+    try:
+        # Load the ECG signal
+        mat_data = scipy.io.loadmat(mat_path)
+        signal = mat_data['val']  # Shape: (12 leads, 5000 samples)
+
+        # Plot all 12 leads
+        plt.figure(figsize=(15, 12))
+        for lead in range(signal.shape[0]):
+            plt.subplot(12, 1, lead + 1)
+            plt.plot(signal[lead][:2000])  # Plot first 2000 samples (~4 seconds at 500 Hz)
+            plt.title(f'{record_name} - Lead {lead + 1} - {diagnosis_label}')
+            plt.xlabel('Samples')
+            plt.ylabel('Amplitude')
+
+        plt.tight_layout()
+        plt.show()
+
+    except Exception as e:
+        print(f"Error processing {record_name}: {e}")

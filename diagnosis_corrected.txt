@@ -1,0 +1,54 @@
+import pandas as pd
+import re
+
+# Load your metadata CSV
+metadata_csv = r'D:\electrocardiogram_ology\ecg_metadata_summary.csv'
+output_csv = r'D:\electrocardiogram_ology\ecg_metadata_corrected.csv'
+
+df = pd.read_csv(metadata_csv)
+
+# Tracking counts
+already_clean = 0
+corrected = 0
+unknown = 0
+
+# Function to clean and correct malformed diagnosis entries
+def clean_diagnosis(diagnosis):
+    global already_clean, corrected, unknown
+
+    if pd.isna(diagnosis) or diagnosis.strip() == '':
+        unknown += 1
+        return 'Unknown'
+
+    raw = diagnosis.replace(' ', '')
+
+    # If the entry is already clean (valid commas)
+    if re.match(r'^\d{3,9}(,\d{3,9})*$', raw):
+        already_clean += 1
+        return raw
+
+    # Attempt to auto-correct
+    digits_only = re.sub(r'[^\d]', '', raw)
+    split_codes = [digits_only[i:i+9] for i in range(0, len(digits_only), 9)]
+
+    valid_codes = [code for code in split_codes if code != '000000000' and len(code) == 9]
+
+    if valid_codes:
+        corrected += 1
+        return ','.join(valid_codes)
+    else:
+        unknown += 1
+        return 'Unknown'
+
+# Apply the cleaning
+df['Corrected Diagnoses'] = df['Diagnoses'].apply(clean_diagnosis)
+
+# Save the corrected file
+df.to_csv(output_csv, index=False)
+
+# Print summary
+print("\n✅ Correction Summary:")
+print(f"✔️ Already clean records: {already_clean}")
+print(f"✔️ Auto-corrected records: {corrected}")
+print(f"✔️ Unknown/Unfixable records: {unknown}")
+print(f"\n✅ Corrected CSV saved to: {output_csv}")

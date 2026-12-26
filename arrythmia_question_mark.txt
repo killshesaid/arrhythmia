@@ -1,0 +1,48 @@
+import os
+import wfdb
+import csv
+
+# Adjust this to your dataset root folder
+root_dir = r'D:\electrocardiogram_ology\WFDBRecords'
+
+# Output CSV file location
+output_csv = r'D:\electrocardiogram_ology\ecg_metadata_summary.csv'
+
+# List to store patient metadata
+patient_data = []
+
+# Walk through all folders and files
+for dirpath, dirnames, filenames in os.walk(root_dir):
+    for file in filenames:
+        if file.endswith('.hea'):
+            hea_path = os.path.join(dirpath, file)
+            try:
+                # Read the header
+                record = wfdb.rdheader(hea_path.replace('.hea', ''))
+                
+                # Extract patient metadata
+                record_name = record.record_name
+                age = None
+                sex = None
+                dx = None
+
+                for comment in record.comments:
+                    if 'Age' in comment:
+                        age = comment.split(':')[-1].strip()
+                    if 'Sex' in comment:
+                        sex = comment.split(':')[-1].strip()
+                    if 'Dx' in comment:
+                        dx = comment.split(':')[-1].strip()
+
+                patient_data.append([record_name, age, sex, dx, hea_path])
+
+            except Exception as e:
+                print(f"Error reading {hea_path}: {e}")
+
+# Save to CSV
+with open(output_csv, mode='w', newline='') as file:
+    writer = csv.writer(file)
+    writer.writerow(['Record Name', 'Age', 'Sex', 'Diagnoses', 'Header File Path'])
+    writer.writerows(patient_data)
+
+print(f"\n✅ Metadata extraction complete! CSV saved to: {output_csv}")

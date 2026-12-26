@@ -1,0 +1,264 @@
+# Upgraded PyQt5 ECG Visualizer with:
+# - Windowed Rhythm Variability Detector
+# - Highlighted high-variability window
+# - Lead enlargement via magnifying glass icon next to each lead (now using individual canvases)
+# - Toggle enlarge/shrink with the same button
+# - Dedicated "Back to All Leads" button in enlarged view
+# - Buttons now directly aligned with their respective leads using QGridLayout and individual canvases
+
+import os
+import sys
+import pandas as pd
+import scipy.io
+import numpy as np
+from scipy.signal import find_peaks
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas, NavigationToolbar2QT as NavigationToolbar
+from PyQt5.QtWidgets import QApplication, QMainWindow, QPushButton, QVBoxLayout, QWidget, QLabel, QHBoxLayout, QGridLayout
+from PyQt5.QtGui import QIcon
+from PyQt5.QtCore import QSize
+
+class ECGViewer(QMainWindow):
+    def __init__(self, metadata_csv):
+        super().__init__()
+
+        self.setWindowTitle("Advanced PyQt5 ECG Viewer")
+        self.setGeometry(100, 100, 1400, 950)
+
+        self.df = pd.read_csv(metadata_csv)
+        self.records = self.df.to_dict('records')
+        self.total_records = len(self.records)
+        self.current_index = 0
+
+        self.patient_label = QLabel(self)
+        self.info_label = QLabel(self)
+
+        self.prev_button = QPushButton('Previous')
+        self.prev_button.clicked.connect(self.previous_patient)
+
+        self.next_button = QPushButton('Next')
+        self.next_button.clicked.connect(self.next_patient)
+
+        self.back_button = QPushButton('Back to All Leads')
+        self.back_button.clicked.connect(self.return_to_multi_lead)
+        self.back_button.setVisible(False)
+
+        self.main_layout = QVBoxLayout()
+        self.grid_layout = QGridLayout()
+
+        self.toolbar = None
+
+        self.main_layout.addWidget(self.patient_label)
+        self.main_layout.addLayout(self.grid_layout)
+
+        self.info_label = QLabel(self)
+        self.main_layout.addWidget(self.info_label)
+
+        button_layout = QHBoxLayout()
+        button_layout.addWidget(self.prev_button)
+        button_layout.addWidget(self.next_button)
+        button_layout.addWidget(self.back_button)
+        self.main_layout.addLayout(button_layout)
+
+        container = QWidget()
+        container.setLayout(self.main_layout)
+        self.setCentralWidget(container)
+
+        self.full_view = True
+        self.enlarged_lead = None
+
+        self.plot_record(self.current_index)
+
+    def detect_r_peaks(self, signal, sampling_rate=500):
+        distance = int(0.4 * sampling_rate)
+        peaks, _ = find_peaks(signal, distance=distance, prominence=200)
+        return peaks
+
+    def find_rr_outliers(self, rr_intervals, threshold=0.20):
+        if len(rr_intervals) == 0:
+            return np.array([])
+        median_rr = np.median(rr_intervals)
+        lower_bound = median_rr * (1 - threshold)
+        upper_bound = median_rr * (1 + threshold)
+        outliers = (rr_intervals < lower_bound) | (rr_intervals > upper_bound)
+        return outliers
+
+    def find_high_variability_window(self, peaks, signal_length, window_size=500):
+        if len(peaks) < 2:
+            return None
+
+        rr_intervals = np.diff(peaks) / 500
+        rr_times = peaks[1:]
+
+        num_windows = signal_length // window_size
+        window_vars = []
+
+        for i in range(num_windows):
+            window_start = i * window_size
+            window_end = (i + 1) * window_size
+            in_window = (rr_times >= window_start) & (rr_times < window_end)
+            if np.sum(in_window) > 1:
+                variability = np.std(rr_intervals[in_window])
+            else:
+                variability = 0
+            window_vars.append(variability)
+
+        if window_vars:
+            max_index = np.argmax(window_vars)
+            return max_index * window_size, (max_index + 1) * window_size
+        return None
+
+    def plot_record(self, index):
+        for i in reversed(range(self.grid_layout.count())):
+            widget_to_remove = self.grid_layout.itemAt(i).widget()
+            widget_to_remove.setParent(None)
+
+        self.back_button.setVisible(False)
+
+        record = self.records[index]
+        record_name = record['Record Name']
+        diagnosis_label = record['Diagnosis Labels']
+        hea_path = record['Header File Path']
+        mat_path = hea_path.replace('.hea', '.mat')
+        age = record.get('Age', 'Unknown')
+        sex = record.get('Sex', 'Unknown')
+
+        if not os.path.exists(mat_path):
+            print(f"MAT file not found for {record_name}")
+            return
+
+        try:
+            mat_data = scipy.io.loadmat(mat_path)
+            signal = mat_data['val']
+
+            for lead in range(signal.shape[0]):
+                plt.close('all')
+                figure, ax = plt.subplots(figsize=(5, 2))
+                canvas = FigureCanvas(figure)
+
+                ecg_signal = signal[lead]
+                peaks = self.detect_r_peaks(ecg_signal)
+
+                if len(peaks) > 1:
+                    rr_intervals = np.diff(peaks) / 500
+                    outliers = self.find_rr_outliers(rr_intervals)
+                    high_var_window = self.find_high_variability_window(peaks, len(ecg_signal))
+
+                    ax.plot(ecg_signal, label='ECG Signal', color='blue')
+                    ax.plot(peaks, ecg_signal[peaks], 'rx', label='R-Peaks')
+                    outlier_peaks = peaks[1:][outliers]
+                    ax.plot(outlier_peaks, ecg_signal[outlier_peaks], 'go', label='Outlier Beats')
+
+                    if high_var_window:
+                        ax.axvspan(high_var_window[0], high_var_window[1], color='yellow', alpha=0.3)
+
+                    ax.set_title(f'Lead {lead + 1}', fontsize=8)
+                    ax.set_xlabel('Samples', fontsize=8)
+                    ax.set_ylabel('Amplitude', fontsize=8)
+                    ax.set_ylim(-1250, 1250)
+                    ax.grid(True)
+                    ax.legend(fontsize=6)
+
+                else:
+                    ax.plot(ecg_signal, label='ECG Signal', color='blue')
+                    ax.set_title(f'Lead {lead + 1} (Insufficient R-peaks)', fontsize=8)
+                    ax.set_xlabel('Samples', fontsize=8)
+                    ax.set_ylabel('Amplitude', fontsize=8)
+                    ax.set_ylim(-1250, 1250)
+                    ax.grid(True)
+                    ax.legend(fontsize=6)
+
+                button = QPushButton()
+                button.setIcon(QIcon.fromTheme("zoom-in"))
+                button.setIconSize(QSize(16, 16))
+                button.setFixedSize(QSize(24, 24))
+                button.clicked.connect(lambda _, l=lead, p=index: self.toggle_lead_view(l, p))
+
+                row, col = divmod(lead, 2)
+                self.grid_layout.addWidget(canvas, row, col * 2)
+                self.grid_layout.addWidget(button, row, col * 2 + 1)
+
+            self.patient_label.setText(f'Patient ID: {record_name}')
+            self.info_label.setText(f'Patient {index + 1} of {self.total_records} | Diagnosis: {diagnosis_label} | Age: {age} | Sex: {sex}')
+
+        except Exception as e:
+            print(f"Error processing {record_name}: {e}")
+
+    def toggle_lead_view(self, lead_index, patient_index):
+        if self.full_view:
+            self.full_view = False
+            self.plot_single_lead(lead_index, patient_index)
+        else:
+            self.return_to_multi_lead()
+
+    def plot_single_lead(self, lead_index, patient_index):
+        for i in reversed(range(self.grid_layout.count())):
+            widget_to_remove = self.grid_layout.itemAt(i).widget()
+            widget_to_remove.setParent(None)
+
+        self.back_button.setVisible(True)
+
+        record = self.records[patient_index]
+        hea_path = record['Header File Path']
+        mat_path = hea_path.replace('.hea', '.mat')
+
+        mat_data = scipy.io.loadmat(mat_path)
+        signal = mat_data['val']
+        ecg_signal = signal[lead_index]
+        peaks = self.detect_r_peaks(ecg_signal)
+
+        figure, ax = plt.subplots(figsize=(12, 6))
+        canvas = FigureCanvas(figure)
+
+        if len(peaks) > 1:
+            rr_intervals = np.diff(peaks) / 500
+            outliers = self.find_rr_outliers(rr_intervals)
+            high_var_window = self.find_high_variability_window(peaks, len(ecg_signal))
+
+            ax.plot(ecg_signal, label='ECG Signal', color='blue')
+            ax.plot(peaks, ecg_signal[peaks], 'rx', label='R-Peaks')
+            outlier_peaks = peaks[1:][outliers]
+            ax.plot(outlier_peaks, ecg_signal[outlier_peaks], 'go', label='Outlier Beats')
+
+            if high_var_window:
+                ax.axvspan(high_var_window[0], high_var_window[1], color='yellow', alpha=0.3)
+
+            ax.set_title(f'Lead {lead_index + 1}', fontsize=10)
+            ax.set_xlabel('Samples', fontsize=10)
+            ax.set_ylabel('Amplitude', fontsize=10)
+            ax.set_ylim(-1250, 1250)
+            ax.grid(True)
+            ax.legend(fontsize=8)
+
+        else:
+            ax.plot(ecg_signal, label='ECG Signal', color='blue')
+            ax.set_title(f'Lead {lead_index + 1} (Insufficient R-peaks)', fontsize=10)
+            ax.set_xlabel('Samples', fontsize=10)
+            ax.set_ylabel('Amplitude', fontsize=10)
+            ax.set_ylim(-1250, 1250)
+            ax.grid(True)
+            ax.legend(fontsize=8)
+
+        self.grid_layout.addWidget(canvas, 0, 0)
+
+    def return_to_multi_lead(self):
+        self.full_view = True
+        self.back_button.setVisible(False)
+        self.plot_record(self.current_index)
+
+    def next_patient(self):
+        if self.current_index < self.total_records - 1:
+            self.current_index += 1
+            self.plot_record(self.current_index)
+
+    def previous_patient(self):
+        if self.current_index > 0:
+            self.current_index -= 1
+            self.plot_record(self.current_index)
+
+if __name__ == "__main__":
+    metadata_csv = r'D:\electrocardiogram_ology\ecg_metadata_labeled.csv'
+    app = QApplication(sys.argv)
+    viewer = ECGViewer(metadata_csv)
+    viewer.show()
+    sys.exit(app.exec_())
